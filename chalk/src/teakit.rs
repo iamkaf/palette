@@ -35,33 +35,29 @@ fn wrapper(root: &PackRoot) -> Result<PathBuf> {
 /// Installs the `@teakit/test` types and writes `build/chalk/tsconfig.json`, which the
 /// typecheck and editors (through `tests/tsconfig.json`) read. Returns its path.
 fn install_types(root: &PackRoot) -> Result<PathBuf> {
-    let sdk = root.build_dir().join("sdk");
     run(
         command(root)?
             .arg("install-sdk")
             .arg("--target-dir")
-            .arg(&sdk),
+            .arg(root.build_dir().join(SDK_DIR)),
         "installing the TeaKit SDK",
     )?;
+    write_tsconfig(root)
+}
 
-    let types = "./sdk/.teakit/types/@teakit/test";
+/// Where `install-sdk` puts the types and its own tsconfig, relative to the build directory.
+const SDK_DIR: &str = "sdk";
+
+/// Extends the tsconfig `install-sdk` writes, so tests get TeaKit's compiler options,
+/// including the `lib` and `types` that keep blocked host globals out, and checks only
+/// this pack's tests.
+fn write_tsconfig(root: &PackRoot) -> Result<PathBuf> {
     let tsconfig = serde_json::json!({
-        "compilerOptions": {
-            "paths": {
-                "@teakit/test": [types],
-                "@teakit/test/protocol": [format!("{types}/protocol.d.ts")],
-                "@teakit/test/capabilities.json": [format!("{types}/capabilities.json")]
-            },
-            "resolveJsonModule": true,
-            "module": "ESNext",
-            "moduleResolution": "Bundler",
-            "noEmit": true,
-            "strict": true,
-            "target": "ES2022"
-        },
+        "extends": format!("./{SDK_DIR}/tsconfig.json"),
         "include": [root.tests_dir().join("*.test.ts")]
     });
     let path = root.build_dir().join("tsconfig.json");
+    fs::create_dir_all(root.build_dir())?;
     fs::write(&path, serde_json::to_string_pretty(&tsconfig)?)?;
     Ok(path)
 }
@@ -103,4 +99,29 @@ pub fn test_files(root: &PackRoot) -> Result<Vec<PathBuf>> {
         .collect();
     tests.sort();
     Ok(tests)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tsconfig_extends_the_one_install_sdk_writes() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = PackRoot::at(dir.path()).expect("root");
+
+        let path = write_tsconfig(&root).expect("tsconfig");
+
+        let tsconfig: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).expect("read")).expect("json");
+        let extends = tsconfig["extends"].as_str().expect("extends");
+        assert_eq!(
+            path.parent().expect("dir").join(extends),
+            root.build_dir().join(SDK_DIR).join("tsconfig.json"),
+        );
+        assert_eq!(
+            tsconfig["include"],
+            serde_json::json!([root.tests_dir().join("*.test.ts")])
+        );
+    }
 }

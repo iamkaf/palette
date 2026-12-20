@@ -41,6 +41,7 @@ pub fn add(
     let content = ContentSpec {
         id: project,
         version,
+        minecraft: None,
         placement,
     };
     resolver.resolve(&spec.pack, &content)?.validate()?;
@@ -181,6 +182,7 @@ mod authoring_tests {
             vec![FileSpec {
                 id: "example".into(),
                 requested_version: "1.0.0".into(),
+                minecraft: None,
                 path: "mods/example.jar".into(),
                 file_size: 0,
                 sha1: "a".repeat(40),

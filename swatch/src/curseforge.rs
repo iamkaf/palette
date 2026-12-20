@@ -514,6 +514,7 @@ mod tests {
         let file = FileSpec {
             id: "example".into(),
             requested_version: "1.0.0".into(),
+            minecraft: None,
             path: "mods/example.jar".into(),
             file_size: 1,
             sha1: "a".repeat(40),

@@ -121,7 +121,7 @@ impl Resolver {
         project: &str,
     ) -> Result<String> {
         let versions: Vec<ModrinthVersion> = self
-            .versions_request(pack, placement, project)?
+            .versions_request(pack, &pack.minecraft, placement, project)?
             .send()
             .and_then(reqwest::blocking::Response::error_for_status)?
             .json()?;
@@ -141,13 +141,14 @@ impl Resolver {
     fn versions_request(
         &self,
         pack: &PackMeta,
+        minecraft: &str,
         placement: ContentPlacement,
         project: &str,
     ) -> Result<reqwest::blocking::RequestBuilder> {
         let request = self
             .client
             .get(format!("{MODRINTH_API}/project/{project}/version"));
-        let game_versions = serde_json::to_string(&[pack.minecraft.as_str()])?;
+        let game_versions = serde_json::to_string(&[minecraft])?;
         Ok(match placement {
             ContentPlacement::SharedMod
             | ContentPlacement::ClientMod
@@ -165,7 +166,12 @@ impl Resolver {
         let project = &content.id;
         let requested_version = &content.version;
         let response = self
-            .versions_request(pack, content.placement, project)?
+            .versions_request(
+                pack,
+                content.minecraft.as_deref().unwrap_or(&pack.minecraft),
+                content.placement,
+                project,
+            )?
             .send()
             .and_then(reqwest::blocking::Response::error_for_status)
             .map_err(|error| format!("could not resolve Modrinth project {project}: {error}"))?;
@@ -179,6 +185,7 @@ impl Resolver {
         Ok(FileSpec {
             id: project.to_string(),
             requested_version: requested_version.to_string(),
+            minecraft: content.minecraft.clone(),
             path: format!("{}/{}", content.placement.folder(), file.filename),
             file_size: file.size,
             sha1: file.hashes.sha1.clone(),
@@ -259,6 +266,7 @@ fn same_target(left: &PackMeta, right: &PackMeta) -> bool {
 fn locks(file: &FileSpec, content: &ContentSpec) -> bool {
     file.id == content.id
         && file.requested_version == content.version
+        && file.minecraft == content.minecraft
         && file.env == content.placement.env()
         && file
             .path
@@ -429,6 +437,7 @@ example = "1.0.0"
         let locked = FileSpec {
             id: "example".into(),
             requested_version: "1.0.0".into(),
+            minecraft: None,
             path: "mods/example.jar".into(),
             file_size: 1,
             sha1: "a".repeat(40),
@@ -442,6 +451,30 @@ example = "1.0.0"
 
         assert_eq!(lock.pack.version, "1.1.0");
         assert_eq!(lock.file, [locked]);
+    }
+
+    #[test]
+    fn a_minecraft_pin_does_not_reuse_a_file_locked_without_it() {
+        let content = ContentSpec {
+            id: "example".into(),
+            version: "1.0.0".into(),
+            minecraft: Some("26.1".into()),
+            placement: ContentPlacement::ClientMod,
+        };
+        let mut file = FileSpec {
+            id: "example".into(),
+            requested_version: "1.0.0".into(),
+            minecraft: None,
+            path: "mods/example.jar".into(),
+            file_size: 1,
+            sha1: "a".repeat(40),
+            sha512: "b".repeat(128),
+            env: ContentPlacement::ClientMod.env(),
+            downloads: vec!["https://example.invalid/example.jar".into()],
+        };
+        assert!(!locks(&file, &content));
+        file.minecraft = Some("26.1".into());
+        assert!(locks(&file, &content));
     }
 
     #[test]

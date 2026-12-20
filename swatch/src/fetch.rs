@@ -153,6 +153,7 @@ mod tests {
         FileSpec {
             id: "example".into(),
             requested_version: "1.0.0".into(),
+            minecraft: None,
             path: path.into(),
             file_size: 0,
             sha1: hash::sha1_hex(&[]),

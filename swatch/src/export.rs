@@ -169,6 +169,7 @@ mod tests {
                 FileSpec {
                     id: "b".into(),
                     requested_version: "1.0.0".into(),
+                    minecraft: None,
                     path: "mods/b.jar".into(),
                     file_size: 1,
                     sha1: "a".repeat(40),
@@ -182,6 +183,7 @@ mod tests {
                 FileSpec {
                     id: "a".into(),
                     requested_version: "1.0.0".into(),
+                    minecraft: None,
                     path: "mods/a.jar".into(),
                     file_size: 1,
                     sha1: "a".repeat(40),
@@ -267,6 +269,7 @@ mod tests {
                 FileSpec {
                     id: "client".into(),
                     requested_version: "1".into(),
+                    minecraft: None,
                     path: "mods/client.jar".into(),
                     file_size: 0,
                     sha1: "a".repeat(40),
@@ -277,6 +280,7 @@ mod tests {
                 FileSpec {
                     id: "server".into(),
                     requested_version: "1".into(),
+                    minecraft: None,
                     path: "mods/server.jar".into(),
                     file_size: 0,
                     sha1: "c".repeat(40),

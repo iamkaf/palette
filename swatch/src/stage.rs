@@ -302,6 +302,7 @@ client = "2.0.0"
         FileSpec {
             id: id.into(),
             requested_version: "1.0.0".into(),
+            minecraft: None,
             path: path.into(),
             file_size: bytes.len() as u64,
             sha1: hash::sha1_hex(bytes),

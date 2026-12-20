@@ -77,6 +77,13 @@ resource-pack-project = "1.9.4"
 datapack-project = "2.4.1"
 ```
 
+Each pin must be tagged on Modrinth for the pack's Minecraft version. When a project only tagged a neighbouring version whose file still declares support for yours, name that version with the pin:
+
+```toml
+[client_mods]
+client-project = { version = "1.2.3", minecraft = "26.1" }
+```
+
 The generated `pack.lock.toml` records download URLs, sizes, SHA-1 and SHA-512 pins, and client/server requirements. `install` resolves only new or changed pins; every other entry keeps its locked file. `add` checks that the version resolves before it edits `pack.toml`. Verified downloads live in `build/cache/objects/<sha512>`.
 
 ## Lock authored files

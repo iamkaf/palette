@@ -60,6 +60,9 @@ impl std::fmt::Display for Loader {
 pub struct FileSpec {
     pub id: String,
     pub requested_version: String,
+    /// The Minecraft version the file was resolved for, when it differs from the pack's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minecraft: Option<String>,
     pub path: String,
     pub file_size: u64,
     pub sha1: String,
@@ -159,7 +162,25 @@ impl ContentPlacement {
 pub struct ContentSpec {
     pub id: String,
     pub version: String,
+    /// Resolve against this Minecraft version instead of the pack's, for a file its author
+    /// tagged only for a neighbouring version.
+    pub minecraft: Option<String>,
     pub placement: ContentPlacement,
+}
+
+/// A manifest entry: `id = "version"`, or `id = { version = "...", minecraft = "..." }`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ContentEntry {
+    Version(String),
+    Pinned(PinnedEntry),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PinnedEntry {
+    version: String,
+    minecraft: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,17 +196,17 @@ struct PackDocument {
     format: u32,
     pack: PackMeta,
     #[serde(default)]
-    mods: BTreeMap<String, String>,
+    mods: BTreeMap<String, ContentEntry>,
     #[serde(default)]
-    client_mods: BTreeMap<String, String>,
+    client_mods: BTreeMap<String, ContentEntry>,
     #[serde(default)]
-    server_mods: BTreeMap<String, String>,
+    server_mods: BTreeMap<String, ContentEntry>,
     #[serde(default)]
-    shaders: BTreeMap<String, String>,
+    shaders: BTreeMap<String, ContentEntry>,
     #[serde(default)]
-    resource_packs: BTreeMap<String, String>,
+    resource_packs: BTreeMap<String, ContentEntry>,
     #[serde(default)]
-    datapacks: BTreeMap<String, String>,
+    datapacks: BTreeMap<String, ContentEntry>,
     #[serde(default, rename = "publish")]
     _publish: Option<toml::Value>,
 }
@@ -240,6 +261,13 @@ impl PackSpec {
             if content.version.trim().is_empty() {
                 return Err(format!("{} version is required", content.id).into());
             }
+            if content
+                .minecraft
+                .as_ref()
+                .is_some_and(|minecraft| minecraft.trim().is_empty())
+            {
+                return Err(format!("{} minecraft must not be empty", content.id).into());
+            }
             if !ids.insert(content.id.as_str()) {
                 return Err(format!("duplicate content ID {}", content.id).into());
             }
@@ -258,13 +286,20 @@ impl PackSpec {
 
 fn append_content(
     content: &mut Vec<ContentSpec>,
-    entries: BTreeMap<String, String>,
+    entries: BTreeMap<String, ContentEntry>,
     placement: ContentPlacement,
 ) {
-    content.extend(entries.into_iter().map(|(id, version)| ContentSpec {
-        id,
-        version,
-        placement,
+    content.extend(entries.into_iter().map(|(id, entry)| {
+        let (version, minecraft) = match entry {
+            ContentEntry::Version(version) => (version, None),
+            ContentEntry::Pinned(entry) => (entry.version, Some(entry.minecraft)),
+        };
+        ContentSpec {
+            id,
+            version,
+            minecraft,
+            placement,
+        }
     }));
 }
 
@@ -592,6 +627,7 @@ mod tests {
         FileSpec {
             id: "example".into(),
             requested_version: "1.0.0".into(),
+            minecraft: None,
             path: "mods/example.jar".into(),
             file_size: 0,
             sha1: "a".repeat(40),
@@ -716,6 +752,12 @@ sodium = "1"
             "sodium = { version = \"1\", provider = \"direct\" }",
         );
         assert!(PackSpec::parse(&structured).is_err());
+
+        let pinned = structured.replace("provider = \"direct\"", "minecraft = \"26.1\"");
+        let spec = PackSpec::parse(&pinned).expect("Minecraft pin");
+        let content = spec.content().next().expect("pinned mod");
+        assert_eq!(content.version, "1");
+        assert_eq!(content.minecraft.as_deref(), Some("26.1"));
     }
 
     #[test]

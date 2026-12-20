@@ -171,6 +171,7 @@ repository = "example/example-pack"
             vec![FileSpec {
                 id: "example".into(),
                 requested_version: "1.0.0".into(),
+                minecraft: None,
                 path: "mods/example.jar".into(),
                 file_size: 0,
                 sha1: "a".repeat(40),

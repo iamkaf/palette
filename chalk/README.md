@@ -236,7 +236,7 @@ versions Chalk tests, because the zip loads on all of them.
 
 Chalk shares Swatch's publisher, so `[publish.github]`, `[publish.maven]`,
 `[publish.modrinth]`, and `[publish.curseforge]` work [the same way](../swatch#prepare-and-publish-a-release).
-Publishing reads `GITHUB_TOKEN`, `MAVEN_PUBLISH_USERNAME` and `MAVEN_PUBLISH_PASSWORD`,
+Publishing reads `GITHUB_TOKEN`, `MAVEN_PUBLISH_TOKEN` (or `MAVEN_PUBLISH_USERNAME` and `MAVEN_PUBLISH_PASSWORD`),
 `MODRINTH_TOKEN`, and `CURSEFORGE_TOKEN` for the targets you configure.
 
 ## Maintaining Chalk

@@ -648,7 +648,7 @@ fn validate_publish_credentials(
     {
         missing.push("GitHub: set GITHUB_TOKEN (or GH_TOKEN)");
     }
-    if config.maven.is_some() {
+    if config.maven.is_some() && !credential_is_set("MAVEN_PUBLISH_TOKEN") {
         if !credential_is_set("MAVEN_PUBLISH_USERNAME") {
             missing.push("Maven: set MAVEN_PUBLISH_USERNAME");
         }

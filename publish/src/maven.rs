@@ -28,8 +28,7 @@ pub fn dry_run(release: &PreparedRelease) -> Result<Vec<String>> {
 
 pub fn publish(release: &PreparedRelease) -> Result<Vec<String>> {
     let locations = Locations::from_release(release)?;
-    let username = required_env("MAVEN_PUBLISH_USERNAME")?;
-    let password = required_env("MAVEN_PUBLISH_PASSWORD")?;
+    let auth = MavenAuth::from_env()?;
     let client = release.http_client()?;
     let metadata = metadata_artifact(release)?;
     let metadata_url = locations.metadata(&metadata.name);
@@ -46,7 +45,7 @@ pub fn publish(release: &PreparedRelease) -> Result<Vec<String>> {
     let mut output = Vec::new();
     for item in immutable_artifacts(release) {
         let url = locations.version_file(&release.project.version, &item.name);
-        publish_immutable(&client, &url, &item.name, &item.bytes, &username, &password)?;
+        publish_immutable(&client, &url, &item.name, &item.bytes, &auth)?;
         output.push(format!("published Maven {}", item.name));
 
         let sidecar_name = format!("{}.sha512", item.name);
@@ -56,8 +55,7 @@ pub fn publish(release: &PreparedRelease) -> Result<Vec<String>> {
             &sidecar_url,
             &sidecar_name,
             item.sha512.as_bytes(),
-            &username,
-            &password,
+            &auth,
         )?;
         output.push(format!("published Maven {sidecar_name}"));
     }
@@ -72,8 +70,7 @@ pub fn publish(release: &PreparedRelease) -> Result<Vec<String>> {
                 &metadata_url,
                 &metadata.bytes,
                 MetadataPrecondition::Missing,
-                &username,
-                &password,
+                &auth,
             )?;
             output.push("published Maven metadata".into());
         }
@@ -83,8 +80,7 @@ pub fn publish(release: &PreparedRelease) -> Result<Vec<String>> {
                 &metadata_url,
                 &metadata.bytes,
                 MetadataPrecondition::Matching(&etag),
-                &username,
-                &password,
+                &auth,
             )?;
             output.push("published Maven metadata".into());
         }
@@ -236,6 +232,39 @@ fn metadata_artifact(release: &PreparedRelease) -> Result<&Artifact> {
     Ok(metadata)
 }
 
+/// How uploads prove who they are: a bearer token (Kaf Maven's short-lived publish token)
+/// or a username and password.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MavenAuth {
+    Bearer(String),
+    Basic { username: String, password: String },
+}
+
+impl MavenAuth {
+    fn from_env() -> Result<Self> {
+        match std::env::var("MAVEN_PUBLISH_TOKEN") {
+            Ok(token) if !token.is_empty() => Ok(Self::Bearer(token)),
+            _ => Ok(Self::Basic {
+                username: required_env("MAVEN_PUBLISH_USERNAME")?,
+                password: required_env("MAVEN_PUBLISH_PASSWORD")?,
+            }),
+        }
+    }
+}
+
+trait PipeAuth {
+    fn pipe_auth(self, auth: &MavenAuth) -> Self;
+}
+
+impl PipeAuth for reqwest::blocking::RequestBuilder {
+    fn pipe_auth(self, auth: &MavenAuth) -> Self {
+        match auth {
+            MavenAuth::Bearer(token) => self.bearer_auth(token),
+            MavenAuth::Basic { username, password } => self.basic_auth(username, Some(password)),
+        }
+    }
+}
+
 fn required_env(name: &str) -> Result<String> {
     match std::env::var(name) {
         Ok(value) if !value.is_empty() => Ok(value),
@@ -248,8 +277,7 @@ fn publish_immutable(
     url: &str,
     name: &str,
     bytes: &[u8],
-    username: &str,
-    password: &str,
+    auth: &MavenAuth,
 ) -> Result<()> {
     match get_public(client, url, bytes.len())? {
         PublicFile::Present(remote) if remote == bytes => return Ok(()),
@@ -261,7 +289,7 @@ fn publish_immutable(
 
     let response = client
         .put(url)
-        .basic_auth(username, Some(password))
+        .pipe_auth(auth)
         .header(CONTENT_TYPE, "application/octet-stream")
         .body(bytes.to_vec())
         .send()?;
@@ -354,12 +382,11 @@ fn put_metadata(
     url: &str,
     bytes: &[u8],
     precondition: MetadataPrecondition<'_>,
-    username: &str,
-    password: &str,
+    auth: &MavenAuth,
 ) -> Result<()> {
     let request = client
         .put(url)
-        .basic_auth(username, Some(password))
+        .pipe_auth(auth)
         .header(CACHE_CONTROL, "no-cache")
         .header(CONTENT_TYPE, "application/xml");
     let request = match precondition {
@@ -689,10 +716,38 @@ mod tests {
             &format!("http://{address}/pack.mrpack"),
             "pack.mrpack",
             b"release bytes",
-            "release-user",
-            "release-password",
+            &MavenAuth::Basic {
+                username: "release-user".into(),
+                password: "release-password".into(),
+            },
         )
         .expect("idempotent conflict");
+        server.join().expect("server thread");
+    }
+
+    #[test]
+    fn a_publish_token_is_sent_as_a_bearer_header() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind server");
+        let address = listener.local_addr().expect("server address");
+        let server = thread::spawn(move || {
+            let get = read_request(listener.accept().expect("read request").0);
+            assert_eq!(get.header("authorization"), None);
+            respond(get.stream, 404, &[], &[]);
+
+            let put = read_request(listener.accept().expect("upload request").0);
+            assert_eq!(put.method, "PUT");
+            assert_eq!(put.header("authorization"), Some("Bearer publish-token"));
+            respond(put.stream, 201, &[], &[]);
+        });
+
+        publish_immutable(
+            &Client::new(),
+            &format!("http://{address}/pack.mrpack"),
+            "pack.mrpack",
+            b"release bytes",
+            &MavenAuth::Bearer("publish-token".into()),
+        )
+        .expect("bearer upload");
         server.join().expect("server thread");
     }
 
@@ -729,8 +784,10 @@ mod tests {
             &format!("http://{address}/pack.mrpack"),
             "pack.mrpack",
             b"release bytes",
-            "release-user",
-            "release-password",
+            &MavenAuth::Basic {
+                username: "release-user".into(),
+                password: "release-password".into(),
+            },
         )
         .expect("201 Created upload");
         server.join().expect("server thread");
@@ -784,8 +841,10 @@ mod tests {
             &url,
             prepared.as_bytes(),
             MetadataPrecondition::Matching(&etag),
-            "release-user",
-            "release-password",
+            &MavenAuth::Basic {
+                username: "release-user".into(),
+                password: "release-password".into(),
+            },
         )
         .expect_err("stale metadata")
         .to_string();

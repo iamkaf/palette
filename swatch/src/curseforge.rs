@@ -37,7 +37,6 @@ struct ExcludedFile {
 
 #[derive(Debug, Deserialize)]
 struct PackwizMeta {
-    filename: String,
     download: PackwizDownload,
     update: PackwizUpdate,
 }
@@ -304,27 +303,20 @@ fn mappings_from_packwiz(dir: &Path, lock: &Lockfile) -> Result<Vec<CurseForgeFi
             )
             .into());
         }
+        // CurseForge may rename a file (`+` becomes `-`), so match the bytes, not the name.
         let matches: Vec<_> = lock
             .file
             .iter()
-            .filter(|file| {
-                Path::new(&file.path)
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    == Some(meta.filename.as_str())
-            })
+            .filter(|file| file.sha1 == meta.download.hash)
             .collect();
         let [file] = matches.as_slice() else {
             return Err(format!(
-                "{} did not identify exactly one locked file named {}",
+                "{} did not identify exactly one locked file with SHA-1 {}",
                 path.display(),
-                meta.filename
+                meta.download.hash
             )
             .into());
         };
-        if file.sha1 != meta.download.hash {
-            return Err(format!("Packwiz hash did not match the pin for {}", file.path).into());
-        }
         if !seen.insert(file.path.as_str()) {
             return Err(format!("Packwiz mapped {} more than once", file.path).into());
         }

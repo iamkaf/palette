@@ -215,7 +215,7 @@ pub enum PublishMode {
 }
 
 /// The manifest's `[publish]` table.
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Clone, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct PublishConfig {
     #[serde(default)]
@@ -244,7 +244,7 @@ impl PublishConfig {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ModrinthConfig {
     project: String,
@@ -252,7 +252,7 @@ struct ModrinthConfig {
 
 /// `[publish.curseforge]`. Keys other than `project` and `author` belong to the tool, such
 /// as Swatch's files to add to or exclude from its CurseForge export.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct CurseForgeConfig {
     pub project: u64,
     pub author: String,
@@ -260,14 +260,14 @@ pub struct CurseForgeConfig {
     pub extra: toml::Table,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GitHubConfig {
     #[serde(default)]
     repository: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MavenConfig {
     repository: String,
@@ -446,6 +446,18 @@ pub fn verify_release(workspace: &Workspace, pack: &impl Pack) -> Result<Release
 /// Publishes the prepared files to every configured target. A dry run prepares a preview
 /// instead and reports what would be uploaded.
 pub fn publish(workspace: &Workspace, pack: &impl Pack, mode: PublishMode) -> Result<Vec<String>> {
+    publish_to(workspace, pack, mode, None)
+}
+
+/// Publishes to the configured targets in `only`, or to all of them when it is `None`. A release
+/// host that uploads to some platforms itself leaves the rest to this. Naming a target the pack
+/// does not configure is an error.
+pub fn publish_to(
+    workspace: &Workspace,
+    pack: &impl Pack,
+    mode: PublishMode,
+    only: Option<&[PublishTarget]>,
+) -> Result<Vec<String>> {
     let (manifest, release) = if mode == PublishMode::DryRun {
         let release = with_ci(|ci| prepare(workspace, pack, ReleasePreparation::Preview, ci))?;
         let manifest = manifest_from_release(workspace, &release, ReleasePreparation::Preview)?;
@@ -457,8 +469,12 @@ pub fn publish(workspace: &Workspace, pack: &impl Pack, mode: PublishMode) -> Re
     } else {
         with_ci(|ci| load_prepared(workspace, pack, ci.repository))?
     };
+    let config = match only {
+        Some(targets) => release.config.restricted(targets)?,
+        None => release.config.clone(),
+    };
     let mut output = dispatch_publish_targets(
-        &release.config,
+        &config,
         mode,
         |name| {
             std::env::var(name)
@@ -596,12 +612,53 @@ fn prepare(
     })
 }
 
+/// A place a release goes to, named as `release.json` names destinations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PublishTarget {
+pub enum PublishTarget {
     GitHub,
     Maven,
     Modrinth,
     CurseForge,
+}
+
+impl std::str::FromStr for PublishTarget {
+    type Err = Error;
+
+    fn from_str(name: &str) -> Result<Self> {
+        match name {
+            "github" => Ok(Self::GitHub),
+            "maven" => Ok(Self::Maven),
+            "modrinth" => Ok(Self::Modrinth),
+            "curseforge" => Ok(Self::CurseForge),
+            _ => Err(format!(
+                "unknown publish target `{name}`; use github, maven, modrinth, or curseforge"
+            )
+            .into()),
+        }
+    }
+}
+
+impl PublishConfig {
+    /// This config with only `targets` left configured.
+    fn restricted(&self, targets: &[PublishTarget]) -> Result<Self> {
+        let mut config = self.clone();
+        for target in PUBLISH_ORDER {
+            let configured = configured_targets(self).any(|candidate| candidate == target);
+            let wanted = targets.contains(&target);
+            if wanted && !configured {
+                return Err(format!("{target:?} is not configured for this pack").into());
+            }
+            if !wanted {
+                match target {
+                    PublishTarget::GitHub => config.github = None,
+                    PublishTarget::Maven => config.maven = None,
+                    PublishTarget::Modrinth => config.modrinth = None,
+                    PublishTarget::CurseForge => config.curseforge = None,
+                }
+            }
+        }
+        Ok(config)
+    }
 }
 
 const PUBLISH_ORDER: [PublishTarget; 4] = [
@@ -1401,6 +1458,32 @@ author = "Example Author"
                 PublishTarget::CurseForge,
             ]
         );
+    }
+
+    #[test]
+    fn publishing_to_some_targets_needs_only_their_credentials() {
+        let config = parse_config(EVERY_TARGET, "pack.toml")
+            .expect("publish config")
+            .restricted(&[PublishTarget::Maven, PublishTarget::GitHub])
+            .expect("restricted");
+        let mut adapter_calls = Vec::new();
+        dispatch_publish_targets(
+            &config,
+            PublishMode::Publish,
+            |name| matches!(name, "GITHUB_TOKEN" | "MAVEN_PUBLISH_TOKEN"),
+            |target| {
+                adapter_calls.push(target);
+                Ok(Vec::new())
+            },
+        )
+        .expect("publish dispatch");
+        assert_eq!(adapter_calls, [PublishTarget::GitHub, PublishTarget::Maven]);
+
+        let unconfigured = parse_config("", "pack.toml")
+            .expect("empty config")
+            .restricted(&[PublishTarget::Maven])
+            .expect_err("Maven is not configured");
+        assert!(unconfigured.to_string().contains("not configured"));
     }
 
     #[test]

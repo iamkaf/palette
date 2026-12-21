@@ -62,8 +62,8 @@ fn run(args: Vec<String>) -> swatch::Result<()> {
             Ok(())
         }
         "publish" => {
-            let mode = parse_publish_mode(&args)?;
-            let uploaded = publish::publish(&root, mode)?;
+            let (mode, only) = parse_publish_args(&args)?;
+            let uploaded = publish::publish(&root, mode, only.as_deref())?;
             for item in uploaded {
                 println!("{item}");
             }
@@ -126,17 +126,39 @@ fn parse_install_options(args: &[String]) -> swatch::Result<authoring::InstallOp
     }
 }
 
-fn parse_publish_mode(args: &[String]) -> swatch::Result<publish::PublishMode> {
-    match args {
-        [flag] if flag == "--dry-run" => Ok(publish::PublishMode::DryRun),
-        [] => Ok(publish::PublishMode::Publish),
-        _ => {
-            Err(format!(
-                "invalid publish arguments; use `{TOOL_NAME} publish` or `{TOOL_NAME} publish --dry-run`"
-            )
-            .into())
+/// `[--dry-run] [--only <target>[,<target>...]]`, in either order.
+fn parse_publish_args(
+    args: &[String],
+) -> swatch::Result<(publish::PublishMode, Option<Vec<publish::PublishTarget>>)> {
+    let usage = || -> swatch::Error {
+        format!(
+            "invalid publish arguments; use `{TOOL_NAME} publish [--dry-run] [--only github,maven,modrinth,curseforge]`"
+        )
+        .into()
+    };
+    let mut mode = publish::PublishMode::Publish;
+    let mut only = None;
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--dry-run" if mode == publish::PublishMode::Publish => {
+                mode = publish::PublishMode::DryRun;
+            }
+            "--only" if only.is_none() => {
+                let names = rest.next().ok_or_else(usage)?;
+                let targets = names
+                    .split(',')
+                    .map(str::parse)
+                    .collect::<Result<Vec<publish::PublishTarget>, _>>()?;
+                if targets.is_empty() {
+                    return Err(usage());
+                }
+                only = Some(targets);
+            }
+            _ => return Err(usage()),
         }
     }
+    Ok((mode, only))
 }
 
 fn parse_add_args(
@@ -318,6 +340,8 @@ Minecraft pack authoring tool
   swatch verify              Verify every prepared artifact without credentials
   swatch publish --dry-run   Write build/dist/release.preview.json and show upload details
   swatch publish             Publish the verified build/dist/release.json snapshot
+  swatch publish --only github,maven
+                             Publish to those configured targets only
   swatch --version, -V       Print the installed Swatch version
 "
     );
@@ -334,14 +358,31 @@ mod tests {
     #[test]
     fn publishing_accepts_dry_run_or_publish() {
         assert_eq!(
-            parse_publish_mode(&args(&["--dry-run"])).expect("dry run"),
-            publish::PublishMode::DryRun
+            parse_publish_args(&args(&["--dry-run"])).expect("dry run"),
+            (publish::PublishMode::DryRun, None)
         );
         assert_eq!(
-            parse_publish_mode(&[]).expect("publish"),
-            publish::PublishMode::Publish
+            parse_publish_args(&[]).expect("publish"),
+            (publish::PublishMode::Publish, None)
         );
-        assert!(parse_publish_mode(&args(&["--dry-rnu"])).is_err());
+        assert!(parse_publish_args(&args(&["--dry-rnu"])).is_err());
+    }
+
+    #[test]
+    fn publishing_can_name_its_targets() {
+        assert_eq!(
+            parse_publish_args(&args(&["--only", "github,maven", "--dry-run"])).expect("only"),
+            (
+                publish::PublishMode::DryRun,
+                Some(vec![
+                    publish::PublishTarget::GitHub,
+                    publish::PublishTarget::Maven
+                ])
+            )
+        );
+        assert!(parse_publish_args(&args(&["--only"])).is_err());
+        assert!(parse_publish_args(&args(&["--only", "github,pypi"])).is_err());
+        assert!(parse_publish_args(&args(&["--only", "github", "--only", "maven"])).is_err());
     }
 
     #[test]

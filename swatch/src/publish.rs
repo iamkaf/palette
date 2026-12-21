@@ -8,7 +8,7 @@ use palette_publish::{
 };
 use std::path::{Path, PathBuf};
 
-pub use palette_publish::{PublishMode, ReleaseManifest};
+pub use palette_publish::{PublishMode, PublishTarget, ReleaseManifest};
 
 const TOOL: Tool = Tool {
     command: TOOL_NAME,
@@ -31,12 +31,18 @@ pub fn verify_release(root: &PackRoot) -> Result<ReleaseManifest> {
     )?)
 }
 
-/// Publishes the prepared files, or previews them with a dry run.
-pub fn publish(root: &PackRoot, mode: PublishMode) -> Result<Vec<String>> {
-    Ok(palette_publish::publish(
+/// Publishes the prepared files, or previews them with a dry run: to every configured target, or
+/// to the ones in `only`.
+pub fn publish(
+    root: &PackRoot,
+    mode: PublishMode,
+    only: Option<&[PublishTarget]>,
+) -> Result<Vec<String>> {
+    Ok(palette_publish::publish_to(
         &workspace(root),
         &Modpack::load(root)?,
         mode,
+        only,
     )?)
 }
 

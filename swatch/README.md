@@ -147,6 +147,12 @@ swatch publish --dry-run
 
 It writes `build/dist/release.preview.json`, stores preview artifacts under `build/dist/preview/`, and prints configured upload targets without using credentials. It does not change `build/dist/release.json` or its prepared artifacts. Preview snapshots cannot be verified or published. A live publish reads only the strict snapshot and reads platform credentials only after strict preparation has succeeded.
 
+A release host that uploads some files itself can leave the rest to Swatch. `--only` publishes to the named configured targets and reads only their credentials:
+
+```bash
+swatch publish --only github,maven
+```
+
 ## CurseForge mappings
 
 CurseForge artifact preparation uses Packwiz as an explicit adapter. Normal installs do not invoke Packwiz. Refresh mappings only when the CurseForge target needs them:

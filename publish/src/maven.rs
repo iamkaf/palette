@@ -16,8 +16,8 @@ static CACHE_BUSTER: AtomicU64 = AtomicU64::new(0);
 pub fn dry_run(release: &PreparedRelease) -> Result<Vec<String>> {
     let locations = Locations::from_release(release)?;
     let mut output = Vec::new();
-    for item in immutable_artifacts(release) {
-        let url = locations.version_file(&release.project.version, &item.name);
+    for (name, _) in immutable_artifacts(release) {
+        let url = locations.version_file(&release.project.version, &name);
         output.push(format!("DRY Maven {url}"));
         output.push(format!("DRY Maven {url}.sha512"));
     }
@@ -43,12 +43,12 @@ pub fn publish(release: &PreparedRelease) -> Result<Vec<String>> {
     .map_err(|error| crate::Error::from(format!("{error}; no files were uploaded")))?;
 
     let mut output = Vec::new();
-    for item in immutable_artifacts(release) {
-        let url = locations.version_file(&release.project.version, &item.name);
-        publish_immutable(&client, &url, &item.name, &item.bytes, &auth)?;
-        output.push(format!("published Maven {}", item.name));
+    for (name, item) in immutable_artifacts(release) {
+        let url = locations.version_file(&release.project.version, &name);
+        publish_immutable(&client, &url, &name, &item.bytes, &auth)?;
+        output.push(format!("published Maven {name}"));
 
-        let sidecar_name = format!("{}.sha512", item.name);
+        let sidecar_name = format!("{name}.sha512");
         let sidecar_url = format!("{url}.sha512");
         publish_immutable(
             &client,
@@ -211,11 +211,23 @@ impl Locations {
     }
 }
 
-fn immutable_artifacts(release: &PreparedRelease) -> impl Iterator<Item = &Artifact> {
+/// The files Maven keeps under a version, by the name Maven serves them as. A modpack's server
+/// mrpack is the unclassified artifact, which servers fetch by plain coordinates.
+fn immutable_artifacts(release: &PreparedRelease) -> Vec<(String, &Artifact)> {
+    let project = &release.project;
     release
         .artifacts
         .iter()
-        .filter(|item| item.kind == ArtifactKind::Maven || item.kind == release.project.primary())
+        .filter_map(|item| match item.kind {
+            ArtifactKind::Server => {
+                Some((format!("{}-{}.mrpack", project.slug, project.version), item))
+            }
+            kind if kind == ArtifactKind::Maven || kind == project.primary() => {
+                Some((item.name.clone(), item))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn metadata_artifact(release: &PreparedRelease) -> Result<&Artifact> {
@@ -602,6 +614,11 @@ mod tests {
                     ArtifactKind::Client,
                     b"client",
                 ),
+                artifact(
+                    "example-pack-1.0.0-server.mrpack",
+                    ArtifactKind::Server,
+                    b"server",
+                ),
                 artifact("example-pack-1.0.0.pom", ArtifactKind::Maven, b"pom"),
                 artifact(
                     "maven-metadata.xml",
@@ -638,7 +655,7 @@ mod tests {
     #[test]
     fn dry_run_lists_only_versioned_sidecars() {
         let output = dry_run(&release()).expect("Maven dry run");
-        assert_eq!(output.len(), 5);
+        assert_eq!(output.len(), 7);
         assert!(
             output
                 .iter()
@@ -648,6 +665,29 @@ mod tests {
             output
                 .iter()
                 .all(|line| !line.ends_with("maven-metadata.xml.sha512"))
+        );
+    }
+
+    #[test]
+    fn the_server_mrpack_is_the_unclassified_artifact() {
+        let release = release();
+        let names: Vec<_> = immutable_artifacts(&release)
+            .into_iter()
+            .map(|(name, item)| (name, item.kind))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                (
+                    "example-pack-1.0.0-client.mrpack".to_string(),
+                    ArtifactKind::Client
+                ),
+                (
+                    "example-pack-1.0.0.mrpack".to_string(),
+                    ArtifactKind::Server
+                ),
+                ("example-pack-1.0.0.pom".to_string(), ArtifactKind::Maven),
+            ]
         );
     }
 

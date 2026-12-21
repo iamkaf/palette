@@ -360,6 +360,8 @@ jobs:
           TAG: ${{ inputs.tag }}
           MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
           CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
+          # A Maven repository that issues bearer tokens takes MAVEN_PUBLISH_TOKEN instead.
+          MAVEN_PUBLISH_TOKEN: ${{ secrets.MAVEN_PUBLISH_TOKEN }}
           MAVEN_PUBLISH_USERNAME: ${{ secrets.MAVEN_PUBLISH_USERNAME }}
           MAVEN_PUBLISH_PASSWORD: ${{ secrets.MAVEN_PUBLISH_PASSWORD }}
         run: |
@@ -578,6 +580,7 @@ mod tests {
             "GH_TOKEN",
             "MODRINTH_TOKEN",
             "CURSEFORGE_TOKEN",
+            "MAVEN_PUBLISH_TOKEN",
             "MAVEN_PUBLISH_USERNAME",
             "MAVEN_PUBLISH_PASSWORD",
         ] {
